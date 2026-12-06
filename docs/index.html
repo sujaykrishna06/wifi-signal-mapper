@@ -1,0 +1,848 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WiFi Signal Mapper — Coverage Dashboard</title>
+<style>
+  :root {
+    --bg: #0b0f19;
+    --card: #151d30;
+    --card-alt: #1b253d;
+    --card-border: rgba(255, 255, 255, 0.08);
+    --text-main: #f8fafc;
+    --text-muted: #94a3b8;
+    --accent: #6366f1;
+    --accent-hover: #4f46e5;
+    --cyan: #06b6d4;
+    --green: #10b981;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: var(--font); }
+  body {
+    background-color: var(--bg);
+    color: var(--text-main);
+    min-height: 100vh;
+    padding: 1rem;
+    line-height: 1.5;
+  }
+  body.drag-active::after {
+    content: "Drop CSV or JSON survey file to load";
+    position: fixed;
+    inset: 1rem;
+    background: rgba(15, 23, 42, 0.92);
+    border: 2px dashed var(--accent);
+    border-radius: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: var(--text-main);
+    z-index: 999;
+    pointer-events: none;
+  }
+  .container { max-width: 980px; margin: 0 auto; }
+
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+    padding: 0.75rem 0 1.25rem;
+    border-bottom: 1px solid var(--card-border);
+    margin-bottom: 1.25rem;
+  }
+  .brand { display: flex; align-items: center; gap: 0.75rem; }
+  .brand-icon {
+    width: 42px; height: 42px;
+    background: linear-gradient(135deg, var(--accent), var(--cyan));
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .brand h1 { font-size: 1.35rem; font-weight: 700; letter-spacing: -0.4px; }
+  .brand p { font-size: 0.8rem; color: var(--text-muted); }
+
+  .actions { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+  button, .btn {
+    background: var(--card);
+    color: var(--text-main);
+    border: 1px solid var(--card-border);
+    padding: 0.55rem 0.9rem;
+    border-radius: 8px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    transition: all 0.18s ease;
+    text-decoration: none;
+  }
+  button:hover, .btn:hover { background: rgba(255, 255, 255, 0.08); border-color: rgba(255,255,255,0.2); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: transparent; }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  button.usb { background: rgba(6, 182, 212, 0.16); color: #67e8f9; border-color: rgba(6, 182, 212, 0.35); }
+  button.usb:hover:not(:disabled) { background: rgba(6, 182, 212, 0.28); }
+  button.danger { background: rgba(239, 68, 68, 0.15); color: #fca5a5; border-color: rgba(239, 68, 68, 0.3); }
+  button.danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.28); }
+
+  .status-banner {
+    background: rgba(99, 102, 241, 0.1);
+    border: 1px solid rgba(99, 102, 241, 0.28);
+    border-radius: 10px;
+    padding: 0.75rem 1rem;
+    margin-bottom: 1.25rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    font-size: 0.84rem;
+  }
+  .status-banner.live {
+    background: rgba(16, 185, 129, 0.1);
+    border-color: rgba(16, 185, 129, 0.3);
+  }
+  .status-dot {
+    display: inline-block;
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    margin-right: 0.45rem;
+  }
+  .status-banner.live .status-dot { background: var(--green); }
+  .status-sub { color: var(--text-muted); font-size: 0.78rem; }
+
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+  }
+  .stat-card {
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    padding: 1rem;
+    border-radius: 12px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+  }
+  .stat-label { font-size: 0.74rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600; }
+  .stat-value { font-size: 1.45rem; font-weight: 700; margin-top: 0.25rem; }
+  .stat-detail { font-size: 0.78rem; color: var(--text-muted); margin-top: 0.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .section-card {
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    border-radius: 12px;
+    padding: 1.25rem;
+    margin-bottom: 1.5rem;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+  }
+  .section-title {
+    font-size: 1rem;
+    font-weight: 600;
+    margin-bottom: 1rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+  .search-input {
+    background: var(--bg);
+    color: var(--text-main);
+    border: 1px solid var(--card-border);
+    border-radius: 8px;
+    padding: 0.4rem 0.75rem;
+    font-size: 0.82rem;
+    min-width: 210px;
+    outline: none;
+  }
+  .search-input:focus { border-color: var(--accent); }
+
+  /* Chart Styles */
+  .chart-container {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    margin-top: 0.5rem;
+  }
+  .bar-item {
+    display: grid;
+    grid-template-columns: 150px 1fr 76px;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  @media(max-width: 540px) {
+    .bar-item { grid-template-columns: 95px 1fr 64px; font-size: 0.8rem; }
+    .search-input { width: 100%; }
+  }
+  .bar-label { font-size: 0.85rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar-track {
+    background: rgba(255, 255, 255, 0.05);
+    border-radius: 6px;
+    height: 22px;
+    position: relative;
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 6px;
+    transition: width 0.35s ease;
+  }
+  .bar-val { font-size: 0.85rem; font-weight: 700; text-align: right; }
+
+  /* Table Styles */
+  .table-responsive { width: 100%; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.85rem; }
+  th, td { padding: 0.75rem 0.6rem; border-bottom: 1px solid var(--card-border); white-space: nowrap; }
+  th { color: var(--text-muted); font-weight: 600; font-size: 0.74rem; text-transform: uppercase; }
+  tr:hover td { background: rgba(255, 255, 255, 0.02); }
+
+  .badge {
+    display: inline-block;
+    padding: 0.2rem 0.55rem;
+    border-radius: 9999px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+  .badge-excellent { background: rgba(16, 185, 129, 0.18); color: #34d399; }
+  .badge-good { background: rgba(59, 130, 246, 0.18); color: #60a5fa; }
+  .badge-weak { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
+  .badge-dead { background: rgba(239, 68, 68, 0.18); color: #f87171; }
+
+  .empty-state {
+    text-align: center;
+    padding: 2.25rem 1rem;
+    color: var(--text-muted);
+  }
+  .empty-state svg { width: 44px; height: 44px; stroke: var(--text-muted); opacity: 0.5; margin-bottom: 0.65rem; }
+
+  .legend {
+    display: flex;
+    gap: 1rem;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    flex-wrap: wrap;
+    margin-top: 0.9rem;
+  }
+  .legend-item { display: flex; align-items: center; gap: 0.35rem; }
+  .legend-dot { width: 10px; height: 10px; border-radius: 3px; }
+  .dot-green { background: var(--green); }
+  .dot-amber { background: var(--amber); }
+  .dot-red { background: var(--red); }
+
+  .guide-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 1rem;
+    font-size: 0.84rem;
+    color: var(--text-muted);
+  }
+  .guide-step {
+    background: rgba(255,255,255,0.03);
+    border: 1px solid var(--card-border);
+    border-radius: 10px;
+    padding: 0.9rem;
+  }
+  .guide-step h3 { color: var(--text-main); font-size: 0.9rem; margin-bottom: 0.35rem; }
+  code {
+    background: rgba(255,255,255,0.07);
+    padding: 0.12rem 0.35rem;
+    border-radius: 4px;
+    font-size: 0.8em;
+    color: #cbd5e1;
+  }
+
+  .toast {
+    position: fixed;
+    bottom: 1.25rem;
+    right: 1.25rem;
+    background: #1e293b;
+    color: var(--text-main);
+    border: 1px solid rgba(255,255,255,0.15);
+    padding: 0.75rem 1rem;
+    border-radius: 10px;
+    font-size: 0.85rem;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+    opacity: 0;
+    transform: translateY(10px);
+    pointer-events: none;
+    transition: all 0.25s ease;
+    z-index: 1000;
+    max-width: 340px;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div class="brand">
+      <div class="brand-icon">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 12.55a11 11 0 0 1 14.08 0"></path>
+          <path d="M1.42 9a16 16 0 0 1 21.16 0"></path>
+          <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
+          <line x1="12" y1="20" x2="12.01" y2="20"></line>
+        </svg>
+      </div>
+      <div>
+        <h1>WiFi Signal Mapper</h1>
+        <p>ESP32 Coverage Survey Dashboard &bull; Works on Any Device</p>
+      </div>
+    </div>
+    <div class="actions">
+      <input type="file" id="file-input" accept=".csv,.json,text/csv,application/json" hidden>
+      <button class="primary" onclick="document.getElementById('file-input').click()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        Import CSV / JSON
+      </button>
+      <button class="usb" id="btn-usb" onclick="syncViaUSB()" title="Sync directly from ESP32 over USB (Desktop Chrome/Edge)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v14"/><polyline points="8 6 12 2 16 6"/><circle cx="12" cy="19" r="3"/></svg>
+        Sync via USB
+      </button>
+      <button onclick="loadDemoData()">Load Demo</button>
+      <button onclick="downloadCSV()">Export CSV</button>
+      <button class="danger" onclick="clearReadings()">Clear</button>
+    </div>
+  </header>
+
+  <div class="status-banner" id="status-banner">
+    <div>
+      <span class="status-dot"></span>
+      <strong id="source-title">Demo Survey Loaded</strong>
+      <span class="status-sub" id="source-subtitle">&mdash; Import a CSV/JSON file exported from your ESP32 or sync via USB.</span>
+    </div>
+    <span class="status-sub">Drag &amp; drop <code>.csv</code> or <code>.json</code> anywhere</span>
+  </div>
+
+  <div class="stats-grid">
+    <div class="stat-card">
+      <div class="stat-label">Total Spots</div>
+      <div class="stat-value" id="stat-total">0</div>
+      <div class="stat-detail" id="stat-ssid">No network</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Strongest Spot</div>
+      <div class="stat-value" id="stat-max" style="color: var(--green);">--</div>
+      <div class="stat-detail" id="stat-max-label">--</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Weakest Spot</div>
+      <div class="stat-value" id="stat-min" style="color: var(--red);">--</div>
+      <div class="stat-detail" id="stat-min-label">--</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Avg Signal</div>
+      <div class="stat-value" id="stat-avg">--</div>
+      <div class="stat-detail" id="stat-avg-quality">--</div>
+    </div>
+  </div>
+
+  <div class="section-card">
+    <div class="section-title">
+      <span>Coverage Signal Strength Bar Chart</span>
+      <input type="search" class="search-input" id="filter-input" placeholder="Filter spot or SSID..." oninput="applyFilter()">
+    </div>
+    <div id="chart-area"></div>
+    <div class="legend" id="chart-legend" style="display: none;">
+      <div class="legend-item"><div class="legend-dot dot-green"></div> Strong (&gt; -60 dBm)</div>
+      <div class="legend-item"><div class="legend-dot dot-amber"></div> Medium (-60 to -75 dBm)</div>
+      <div class="legend-item"><div class="legend-dot dot-red"></div> Weak (&lt; -75 dBm)</div>
+    </div>
+  </div>
+
+  <div class="section-card">
+    <div class="section-title">
+      <span>Survey Logs</span>
+      <span class="status-sub" id="filtered-count"></span>
+    </div>
+    <div class="table-responsive">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Spot Label</th>
+            <th>Network (SSID)</th>
+            <th>BSSID</th>
+            <th>RSSI</th>
+            <th>Quality</th>
+            <th>Time (s)</th>
+          </tr>
+        </thead>
+        <tbody id="table-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="section-card">
+    <div class="section-title">
+      <span>How to Load Your Real ESP32 Survey Data</span>
+    </div>
+    <div class="guide-grid">
+      <div class="guide-step">
+        <h3>1. Field Mode (Any Phone or Laptop)</h3>
+        Connect to ESP32 hotspot <code>WiFiMapper-Setup</code>, open <code>http://192.168.4.1/</code>, click <strong>Download CSV</strong>, then open this page on any device and import that <code>.csv</code> file.
+      </div>
+      <div class="guide-step">
+        <h3>2. Direct USB Sync (Desktop Chrome / Edge)</h3>
+        Plug your ESP32 into USB and click <strong>Sync via USB</strong> above (115200 baud). Works directly in the browser with no drivers or Wi-Fi switching needed.
+      </div>
+      <div class="guide-step">
+        <h3>3. Saved Locally</h3>
+        Imported surveys stay saved in your browser's local storage so you can revisit and compare readings on this device anytime.
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const STORAGE_KEY = 'wifi_signal_mapper_readings_v1';
+const SOURCE_KEY = 'wifi_signal_mapper_source_v1';
+
+const DEMO_READINGS = [
+  { label: 'Room 1', ssid: 'Campus-WiFi-5G', bssid: 'A4:2B:8C:11:4E:01', rssi: -44, timestamp: 12400 },
+  { label: 'Room 2', ssid: 'Campus-WiFi-5G', bssid: 'A4:2B:8C:11:4E:01', rssi: -53, timestamp: 28900 },
+  { label: 'Room 3', ssid: 'Campus-WiFi-5G', bssid: 'A4:2B:8C:11:4E:01', rssi: -61, timestamp: 45100 },
+  { label: 'Corridor', ssid: 'Campus-WiFi-5G', bssid: 'A4:2B:8C:11:4E:01', rssi: -67, timestamp: 63400 },
+  { label: 'Lab', ssid: 'Campus-WiFi-5G', bssid: 'A4:2B:8C:11:4E:01', rssi: -58, timestamp: 81200 },
+  { label: 'Canteen', ssid: 'Campus-WiFi-5G', bssid: 'A4:2B:8C:11:4E:01', rssi: -74, timestamp: 102500 },
+  { label: 'Library', ssid: 'Campus-WiFi-5G', bssid: 'A4:2B:8C:11:4E:01', rssi: -49, timestamp: 124800 },
+  { label: 'Hostel Gate', ssid: 'Campus-WiFi-5G', bssid: 'A4:2B:8C:11:4E:01', rssi: -83, timestamp: 149000 }
+];
+
+let allReadings = [];
+let currentSource = { type: 'demo', title: 'Demo Survey Loaded', subtitle: 'Sample 8-spot building survey. Import CSV/JSON or sync via USB for real ESP32 data.' };
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+function getQualityText(rssi) {
+  if (rssi >= -50) return 'Excellent';
+  if (rssi >= -65) return 'Good';
+  if (rssi >= -80) return 'Weak';
+  return 'Dead';
+}
+
+function getQualityBadge(rssi) {
+  if (rssi >= -50) return '<span class="badge badge-excellent">Excellent</span>';
+  if (rssi >= -65) return '<span class="badge badge-good">Good</span>';
+  if (rssi >= -80) return '<span class="badge badge-weak">Weak</span>';
+  return '<span class="badge badge-dead">Dead</span>';
+}
+
+function getBarColor(rssi) {
+  if (rssi > -60) return 'var(--green)';
+  if (rssi >= -75) return 'var(--amber)';
+  return 'var(--red)';
+}
+
+function updateBanner() {
+  const banner = document.getElementById('status-banner');
+  document.getElementById('source-title').textContent = currentSource.title;
+  document.getElementById('source-subtitle').textContent = ' — ' + currentSource.subtitle;
+  banner.classList.toggle('live', currentSource.type !== 'demo');
+}
+
+function saveState() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(allReadings));
+    localStorage.setItem(SOURCE_KEY, JSON.stringify(currentSource));
+  } catch (e) {
+    console.warn('localStorage unavailable:', e);
+  }
+}
+
+function applyFilter() {
+  const q = (document.getElementById('filter-input').value || '').trim().toLowerCase();
+  const filtered = q
+    ? allReadings.filter(r =>
+        (r.label || '').toLowerCase().includes(q) ||
+        (r.ssid || '').toLowerCase().includes(q) ||
+        (r.bssid || '').toLowerCase().includes(q)
+      )
+    : allReadings;
+  renderUI(filtered, q !== '');
+}
+
+function renderUI(readings, isFiltered) {
+  const list = readings || [];
+  updateBanner();
+
+  document.getElementById('filtered-count').textContent =
+    isFiltered ? `Showing ${list.length} of ${allReadings.length} spots` : `${allReadings.length} spot(s)`;
+
+  // Stats
+  document.getElementById('stat-total').textContent = list.length;
+  if (list.length > 0) {
+    let maxItem = list[0], minItem = list[0], sum = 0;
+    const ssids = new Set();
+    list.forEach(r => {
+      if (r.rssi > maxItem.rssi) maxItem = r;
+      if (r.rssi < minItem.rssi) minItem = r;
+      if (r.ssid) ssids.add(r.ssid);
+      sum += r.rssi;
+    });
+    const avg = Math.round(sum / list.length);
+    document.getElementById('stat-ssid').textContent = ssids.size === 1 ? [...ssids][0] : `${ssids.size} networks`;
+    document.getElementById('stat-max').textContent = maxItem.rssi + ' dBm';
+    document.getElementById('stat-max-label').textContent = maxItem.label;
+    document.getElementById('stat-min').textContent = minItem.rssi + ' dBm';
+    document.getElementById('stat-min-label').textContent = minItem.label;
+    document.getElementById('stat-avg').textContent = avg + ' dBm';
+    document.getElementById('stat-avg-quality').textContent = getQualityText(avg) + ' average';
+  } else {
+    document.getElementById('stat-ssid').textContent = 'No network';
+    document.getElementById('stat-max').textContent = '--';
+    document.getElementById('stat-max-label').textContent = '--';
+    document.getElementById('stat-min').textContent = '--';
+    document.getElementById('stat-min-label').textContent = '--';
+    document.getElementById('stat-avg').textContent = '--';
+    document.getElementById('stat-avg-quality').textContent = '--';
+  }
+
+  // Chart
+  const chartArea = document.getElementById('chart-area');
+  const chartLegend = document.getElementById('chart-legend');
+  if (list.length === 0) {
+    chartArea.innerHTML = `
+      <div class="empty-state">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        <p>${isFiltered ? 'No spots match your filter.' : 'No survey readings loaded. Import a CSV/JSON file, sync via USB, or click Load Demo.'}</p>
+      </div>`;
+    chartLegend.style.display = 'none';
+  } else {
+    chartLegend.style.display = 'flex';
+    let chartHtml = '<div class="chart-container">';
+    list.forEach(r => {
+      const pct = Math.min(100, Math.max(5, Math.round(((r.rssi + 95) / 65) * 100)));
+      const color = getBarColor(r.rssi);
+      const safeLabel = escapeHtml(r.label);
+      chartHtml += `
+        <div class="bar-item">
+          <div class="bar-label" title="${safeLabel}">${safeLabel}</div>
+          <div class="bar-track">
+            <div class="bar-fill" style="width: ${pct}%; background: ${color};"></div>
+          </div>
+          <div class="bar-val" style="color: ${color};">${r.rssi} dBm</div>
+        </div>`;
+    });
+    chartHtml += '</div>';
+    chartArea.innerHTML = chartHtml;
+  }
+
+  // Table
+  const tbody = document.getElementById('table-body');
+  if (list.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No records available</td></tr>';
+  } else {
+    let tableHtml = '';
+    list.forEach((r, idx) => {
+      const seconds = Math.round((Number(r.timestamp) || 0) / 1000);
+      tableHtml += `
+        <tr>
+          <td>${idx + 1}</td>
+          <td><strong>${escapeHtml(r.label)}</strong></td>
+          <td>${escapeHtml(r.ssid || 'Unknown')}</td>
+          <td><code>${escapeHtml(r.bssid || '--')}</code></td>
+          <td><strong>${r.rssi} dBm</strong></td>
+          <td>${getQualityBadge(r.rssi)}</td>
+          <td>${seconds}s</td>
+        </tr>`;
+    });
+    tbody.innerHTML = tableHtml;
+  }
+}
+
+function parseCSVLine(line) {
+  const fields = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      fields.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  fields.push(cur);
+  return fields;
+}
+
+function normalizeReadings(items) {
+  if (!Array.isArray(items)) throw new Error('Expected an array of readings.');
+  return items
+    .map((r, i) => ({
+      label: String(r.label || `Spot ${i + 1}`),
+      ssid: String(r.ssid || 'Unknown'),
+      bssid: String(r.bssid || '--'),
+      rssi: Number(r.rssi),
+      timestamp: Number(r.timestamp) || 0
+    }))
+    .filter(r => Number.isFinite(r.rssi));
+}
+
+function parseSurveyText(text, filename) {
+  const trimmed = text.trim();
+  if (!trimmed) throw new Error('File is empty.');
+
+  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+    const parsed = JSON.parse(trimmed);
+    const arr = Array.isArray(parsed) ? parsed : (parsed.readings || []);
+    return normalizeReadings(arr);
+  }
+
+  const lines = trimmed.split(/\r?\n/).filter(l => l.trim().length > 0);
+  if (lines.length === 0) throw new Error('No rows found in CSV.');
+
+  const rows = [];
+  const firstCols = parseCSVLine(lines[0]).map(c => c.trim().toLowerCase());
+  const hasHeader = firstCols.some(c => c.includes('label') || c.includes('rssi') || c.includes('ssid'));
+  const startIdx = hasHeader ? 1 : 0;
+
+  for (let i = startIdx; i < lines.length; i++) {
+    const cols = parseCSVLine(lines[i]);
+    if (cols.length < 4) continue;
+    const rssi = parseInt(cols[3], 10);
+    if (!Number.isFinite(rssi)) continue;
+    rows.push({
+      label: cols[0].trim() || `Spot ${rows.length + 1}`,
+      ssid: cols[1].trim() || 'Unknown',
+      bssid: cols[2].trim() || '--',
+      rssi,
+      timestamp: parseInt(cols[4], 10) || 0
+    });
+  }
+
+  if (rows.length === 0) {
+    throw new Error(`Could not find valid survey rows in ${filename}.`);
+  }
+  return rows;
+}
+
+function setReadings(readings, source) {
+  allReadings = readings;
+  currentSource = source;
+  saveState();
+  applyFilter();
+}
+
+function loadDemoData() {
+  setReadings([...DEMO_READINGS], {
+    type: 'demo',
+    title: 'Demo Survey Loaded',
+    subtitle: 'Sample 8-spot building survey. Import CSV/JSON or sync via USB for real ESP32 data.'
+  });
+  showToast('Loaded 8 demo survey spots.');
+}
+
+function clearReadings() {
+  if (allReadings.length === 0) return;
+  if (!confirm('Clear the currently loaded survey data from this browser?')) return;
+  setReadings([], {
+    type: 'empty',
+    title: 'No Survey Data Loaded',
+    subtitle: 'Import a CSV/JSON file, sync via USB, or click Load Demo.'
+  });
+  showToast('Cleared browser survey data.');
+}
+
+function downloadCSV() {
+  if (allReadings.length === 0) {
+    showToast('No survey data to export.');
+    return;
+  }
+  let csv = 'Spot Label,SSID,BSSID,RSSI (dBm),Timestamp (ms)\n';
+  allReadings.forEach(r => {
+    const cleanLabel = (r.label || '').replace(/"/g, '""');
+    const cleanSSID = (r.ssid || '').replace(/"/g, '""');
+    csv += `"${cleanLabel}","${cleanSSID}","${r.bssid || '--'}",${r.rssi},${r.timestamp || 0}\n`;
+  });
+
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `wifi_survey_${Date.now()}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+async function handleFile(file) {
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const readings = parseSurveyText(text, file.name);
+    setReadings(readings, {
+      type: 'file',
+      title: `Imported: ${file.name}`,
+      subtitle: `${readings.length} spot reading(s) loaded from file.`
+    });
+    showToast(`Loaded ${readings.length} spot(s) from ${file.name}.`);
+  } catch (err) {
+    alert('Import failed: ' + err.message);
+  }
+}
+
+document.getElementById('file-input').addEventListener('change', (e) => {
+  handleFile(e.target.files[0]);
+  e.target.value = '';
+});
+
+// Drag & Drop support
+['dragenter', 'dragover'].forEach(ev => {
+  window.addEventListener(ev, (e) => {
+    e.preventDefault();
+    document.body.classList.add('drag-active');
+  });
+});
+['dragleave', 'drop'].forEach(ev => {
+  window.addEventListener(ev, (e) => {
+    e.preventDefault();
+    if (ev === 'dragleave' && e.relatedTarget) return;
+    document.body.classList.remove('drag-active');
+  });
+});
+window.addEventListener('drop', (e) => {
+  const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (file) handleFile(file);
+});
+
+// Web Serial USB sync (ESP32 firmware responds to "DUMP_JSON\n" with "READINGS_JSON:[...]")
+async function syncViaUSB() {
+  if (!('serial' in navigator)) {
+    showToast('Web Serial requires desktop Chrome or Edge. Use CSV import on mobile.');
+    return;
+  }
+
+  let port;
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200 });
+
+    const textEncoder = new TextEncoderStream();
+    const writableClosed = textEncoder.readable.pipeTo(port.writable);
+    const writer = textEncoder.writable.getWriter();
+
+    const textDecoder = new TextDecoderStream();
+    const readableClosed = port.readable.pipeTo(textDecoder.writable);
+    const reader = textDecoder.readable.getReader();
+
+    await writer.write('DUMP_JSON\n');
+
+    let buffer = '';
+    const deadline = Date.now() + 4000;
+    let parsedReadings = null;
+
+    while (Date.now() < deadline) {
+      const timeoutPromise = new Promise(res => setTimeout(() => res({ timeout: true }), 400));
+      const readPromise = reader.read();
+      const result = await Promise.race([readPromise, timeoutPromise]);
+
+      if (result.timeout) continue;
+      if (result.done) break;
+      buffer += result.value;
+
+      const markerIdx = buffer.indexOf('READINGS_JSON:');
+      if (markerIdx !== -1) {
+        const after = buffer.slice(markerIdx + 'READINGS_JSON:'.length);
+        const nlIdx = after.indexOf('\n');
+        if (nlIdx !== -1) {
+          const jsonLine = after.slice(0, nlIdx).trim();
+          parsedReadings = normalizeReadings(JSON.parse(jsonLine));
+          break;
+        }
+      }
+    }
+
+    await reader.cancel().catch(() => {});
+    await readableClosed.catch(() => {});
+    await writer.close().catch(() => {});
+    await writableClosed.catch(() => {});
+    await port.close().catch(() => {});
+
+    if (parsedReadings === null) {
+      showToast('No READINGS_JSON response from ESP32. Ensure latest firmware is flashed.');
+      return;
+    }
+
+    setReadings(parsedReadings, {
+      type: 'usb',
+      title: 'Synced from ESP32 (USB)',
+      subtitle: `${parsedReadings.length} spot reading(s) read directly over Serial.`
+    });
+    showToast(`Synced ${parsedReadings.length} reading(s) from ESP32!`);
+  } catch (err) {
+    if (err && err.name !== 'NotFoundError') {
+      showToast('USB sync error: ' + err.message);
+    }
+    if (port && port.readable) {
+      await port.close().catch(() => {});
+    }
+  }
+}
+
+// Init on page load
+(function init() {
+  if (!('serial' in navigator)) {
+    const usbBtn = document.getElementById('btn-usb');
+    usbBtn.title = 'Web Serial is only supported on desktop Chrome/Edge';
+  }
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    const savedSrc = localStorage.getItem(SOURCE_KEY);
+    if (saved) {
+      allReadings = JSON.parse(saved);
+      if (savedSrc) currentSource = JSON.parse(savedSrc);
+      applyFilter();
+      return;
+    }
+  } catch (e) {
+    console.warn('Could not restore saved state:', e);
+  }
+  loadDemoData();
+})();
+</script>
+</body>
+</html>

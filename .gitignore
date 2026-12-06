@@ -1,0 +1,21 @@
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Office temp lock files
+~$*.pptx
+~$*.docx
+~$*.xlsx
+
+# Arduino / PlatformIO build artifacts
+build/
+*.bin
+*.elf
+*.map
+.pio/
+.vscode/.browse.c_cpp.db*
+
+# Local secrets / env
+.env
+.env.*
